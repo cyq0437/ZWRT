@@ -1,0 +1,91 @@
+name: build-g7615-initramfs
+
+on:
+  push:
+    branches:
+      - next
+    paths:
+      - '.github/workflows/build-g7615.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 350
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost "$AGENT_TOOLSDIRECTORY"
+          sudo apt-get clean
+          df -h /
+
+      - name: Checkout next branch
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Install host build dependencies
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential \
+            bzip2 ccache clang cmake cpio curl device-tree-compiler ecj fastjar flex gawk gettext gcc-multilib \
+            g++-multilib git gnutls-dev gperf haveged help2man intltool lib32gcc-s1 libc6-dev-i386 libelf-dev \
+            libglib2.0-dev libgmp3-dev libltdl-dev libmpc-dev libmpfr-dev libncurses-dev libpython3-dev \
+            libreadline-dev libssl-dev libtool libyaml-dev libz-dev lld llvm lrzsz mkisofs msmtp nano \
+            ninja-build p7zip p7zip-full patch pkgconf python3 python3-pip python3-ply python3-docutils \
+            python3-pyelftools qemu-utils re2c rsync scons squashfs-tools subversion swig texinfo uglifyjs \
+            upx-ucl unzip vim wget xmlto xxd zlib1g-dev zstd
+
+      - name: Configure zte_g7615
+        run: |
+          printf '%s\n' \
+            'CONFIG_TARGET_zte=y' \
+            'CONFIG_TARGET_zte_zx279133=y' \
+            'CONFIG_TARGET_zte_zx279133_DEVICE_zte_g7615=y' \
+            'CONFIG_TARGET_ROOTFS_INITRAMFS_SEPARATE=y' \
+            'CONFIG_TARGET_ROOTFS_SQUASHFS=y' > .config
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+          make defconfig
+          grep -E 'DEVICE_zte_g7615=y|INITRAMFS' .config
+
+      - name: Download package tarballs
+        run: make download -j8
+
+      - name: Build firmware
+        run: |
+          make -j"$(nproc)" || make -j1 V=s
+
+      - name: Show outputs
+        if: always()
+        run: |
+          df -h / || true
+          ls -lh bin/targets/zte/zx279133/ || true
+
+      - name: Upload build artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zwrt-g7615-build
+          path: |
+            bin/targets/zte/zx279133/*initramfs*
+            bin/targets/zte/zx279133/*sysupgrade*
+            bin/targets/zte/zx279133/sha256sums
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Publish initramfs as release asset
+        if: success()
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: g7615-itb-${{ github.run_number }}
+          name: ZWRT G7615 initramfs build ${{ github.run_number }}
+          body: |
+            ZWRT `zte_g7615` automatic build (next @ ${{ github.sha }}).
+            RAM boot image: `*initramfs.itb`
+          files: |
+            bin/targets/zte/zx279133/*initramfs.itb
+          fail_on_unmatched_files: true
