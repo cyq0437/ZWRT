@@ -19,6 +19,7 @@ jobs:
         device:
           - zte_g7615v2
           - zte_g7606v6
+          - zte_f7615uv3b
     runs-on: ubuntu-22.04
     timeout-minutes: 350
     steps:
