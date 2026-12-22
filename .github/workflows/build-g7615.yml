@@ -1,4 +1,4 @@
-name: build-g7615-initramfs
+name: build-zte-onu-images
 
 on:
   push:
@@ -13,6 +13,12 @@ permissions:
 
 jobs:
   build:
+    strategy:
+      fail-fast: false
+      matrix:
+        device:
+          - zte_g7615v2
+          - zte_g7606v6
     runs-on: ubuntu-22.04
     timeout-minutes: 350
     steps:
@@ -39,18 +45,20 @@ jobs:
             python3-pyelftools qemu-utils re2c rsync scons squashfs-tools subversion swig texinfo uglifyjs \
             upx-ucl unzip vim wget xmlto xxd zlib1g-dev zstd
 
-      - name: Configure zte_g7615
+      - name: Configure ${{ matrix.device }}
+        env:
+          DEVICE: ${{ matrix.device }}
         run: |
           printf '%s\n' \
             'CONFIG_TARGET_zte=y' \
             'CONFIG_TARGET_zte_zx279133=y' \
-            'CONFIG_TARGET_zte_zx279133_DEVICE_zte_g7615=y' \
+            "CONFIG_TARGET_zte_zx279133_DEVICE_${DEVICE}=y" \
             'CONFIG_TARGET_ROOTFS_INITRAMFS_SEPARATE=y' \
             'CONFIG_TARGET_ROOTFS_SQUASHFS=y' > .config
           ./scripts/feeds update -a
           ./scripts/feeds install -a
           make defconfig
-          grep -E 'DEVICE_zte_g7615=y|INITRAMFS' .config
+          grep -E "DEVICE_${DEVICE}=y|INITRAMFS" .config
 
       - name: Download package tarballs
         run: make download -j8
@@ -69,7 +77,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: zwrt-g7615-build
+          name: zwrt-${{ matrix.device }}
           path: |
             bin/targets/zte/zx279133/*initramfs*
             bin/targets/zte/zx279133/*sysupgrade*
@@ -77,15 +85,17 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
-      - name: Publish initramfs as release asset
+      - name: Publish images as release assets
         if: success()
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: g7615-itb-${{ github.run_number }}
-          name: ZWRT G7615 initramfs build ${{ github.run_number }}
+          tag_name: ${{ matrix.device }}-${{ github.run_number }}
+          name: ZWRT ${{ matrix.device }} build ${{ github.run_number }}
           body: |
-            ZWRT `zte_g7615` automatic build (next @ ${{ github.sha }}).
-            RAM boot image: `*initramfs.itb`
+            ZWRT `${{ matrix.device }}` automatic build (next @ ${{ github.sha }}).
+            - RAM boot image: `*initramfs.itb`  (U-Boot `bootm ...#config-1`)
+            - Persistent image: `*squashfs-sysupgrade.bin` (flash from RAM system via `sysupgrade -n`)
           files: |
             bin/targets/zte/zx279133/*initramfs.itb
-          fail_on_unmatched_files: true
+            bin/targets/zte/zx279133/*squashfs-sysupgrade.bin
+          fail_on_unmatched_files: false
