@@ -1,5 +1,5 @@
 name: build-zte-onu-images
-# Extras baked into images: luci-app-openclash + zerotier (edit .config list below to change)
+# Baked-in extras: luci-app-openclash + zerotier (see .config list in Configure step)
 
 on:
   push:
@@ -59,30 +59,60 @@ jobs:
             'CONFIG_TARGET_ROOTFS_SQUASHFS=y' \
             'CONFIG_PACKAGE_luci-app-openclash=y' \
             'CONFIG_PACKAGE_zerotier=y' > .config
-          ./scripts/feeds update -a
-          ./scripts/feeds install -a 2>&1 | tail -25
-          echo "=== make defconfig ==="
-          make defconfig > /tmp/defconfig.log 2>&1 || true
-          tail -60 /tmp/defconfig.log
-          echo "--- extras check ---"
-          grep -E "^CONFIG_PACKAGE_(luci-app-openclash|zerotier|luci-compat|luci-lua-runtime|bash|ruby|ruby-yaml|curl|unzip|kmod-nft-tproxy|kmod-nf-tproxy|kmod-tun|libminiupnpc|libnatpmp|libatomic)=" .config || true
-          {
-            echo '## extras check (${{ matrix.device }})'
-            echo '```'
-            grep -E "^(CONFIG_PACKAGE|# CONFIG_PACKAGE)_?(luci-app-openclash|zerotier|luci-compat|luci-lua-runtime|bash|ruby|ruby-yaml|curl|unzip|kmod-nft-tproxy|kmod-nf-tproxy|kmod-nft-core|kmod-tun|libminiupnpc|libnatpmp|libatomic)" .config || echo '(no matches)'
-            echo '```'
-            echo '## defconfig warnings / errors'
-            echo '```'
-            grep -iE 'warning|error|deselect|not found|missing' /tmp/defconfig.log | tail -60 || echo '(none)'
-            echo '```'
-            echo '## defconfig log tail'
-            echo '```'
-            tail -30 /tmp/defconfig.log
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+          ./scripts/feeds update -a > /tmp/feeds_update.log 2>&1 || echo "FEEDS_UPDATE_FAILED rc=$?" >> /tmp/diag_stage
+          ./scripts/feeds install -a > /tmp/feeds_install.log 2>&1 || echo "FEEDS_INSTALL_FAILED rc=$?" >> /tmp/diag_stage
+          make defconfig > /tmp/defconfig.log 2>&1 || echo "DEFCONFIG_FAILED rc=$?" >> /tmp/diag_stage
+          echo "=== stage results ==="; cat /tmp/diag_stage 2>/dev/null || echo '(all stages ok)'
+          echo "=== defconfig tail ==="; tail -20 /tmp/defconfig.log
+          ls feeds/luci/applications 2>/dev/null | grep -i openclash || echo 'NO luci-app-openclash dir in luci feed'
+          ls feeds/packages/net 2>/dev/null | grep -i zerotier || echo 'NO zerotier dir in packages feed'
+          echo "=== extras in .config ==="; grep -E 'openclash|zerotier' .config || echo '(none)'
           for p in luci-app-openclash zerotier; do
             grep -q "^CONFIG_PACKAGE_${p}=y" .config || { echo "MISSING: ${p} was dropped by defconfig"; exit 1; }
           done
+
+      - name: Write diagnostics file
+        if: failure()
+        run: |
+          {
+            echo "matrix device: ${{ matrix.device }}"
+            echo; echo '## stages'; echo '```'; cat /tmp/diag_stage 2>/dev/null || echo '(no stage failures)'
+            echo; echo '--- feeds update tail ---'; tail -15 /tmp/feeds_update.log 2>/dev/null
+            echo; echo '--- feeds install tail ---'; tail -25 /tmp/feeds_install.log 2>/dev/null
+            echo; echo '--- defconfig log (full tail 60) ---'; tail -60 /tmp/defconfig.log 2>/dev/null
+            echo '```'
+            echo; echo '## feed dirs'; echo '```'
+            ls feeds/luci/applications 2>/dev/null | grep -iE 'openclash|compat|lua-r' || true
+            ls feeds/packages/net 2>/dev/null | grep -iE 'zerotier|miniupnpc' || true
+            echo '```'
+            echo; echo '## .config match'; echo '```'
+            grep -E '(openclash|zerotier|luci-compat|luci-lua-runtime|ruby|kmod-nft-tproxy|kmod-nf-tproxy|libminiupnpc|libnatpmp|libatomic|PACKAGE_bash=|PACKAGE_curl=|PACKAGE_unzip=)' .config 2>/dev/null || echo '(none)'
+            echo '```'
+            echo; echo '## dependency probes'; echo '```'
+            for p in luci-app-openclash zerotier luci-compat luci-lua-runtime bash curl unzip ruby ruby-yaml kmod-nft-tproxy kmod-nf-tproxy kmod-nft-core kmod-tun libminiupnpc libnatpmp libatomic dnsmasq-full ca-bundle ip-full; do
+              printf '%-22s ' "$p"; grep -E "^#? ?CONFIG_PACKAGE_${p}[= ]" .config || echo 'ABSENT'
+            done
+            echo '```'
+          } > /tmp/diag.md
+          wc -l /tmp/diag.md; head -40 /tmp/diag.md
+
+      - name: Upload diagnostics as artifact
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: diag-${{ matrix.device }}-${{ github.run_number }}
+          path: /tmp/diag.md
+
+      - name: Publish diagnostics as prerelease
+        if: failure()
+        uses: softprops/action-gh-release@v2
+        continue-on-error: true
+        with:
+          tag_name: diag-${{ matrix.device }}-${{ github.run_number }}
+          name: DIAG ${{ matrix.device }} run ${{ github.run_number }}
+          body_path: /tmp/diag.md
+          prerelease: true
+          files: /tmp/diag.md
 
       - name: Download package tarballs
         run: make download -j8
