@@ -55,11 +55,18 @@ jobs:
             'CONFIG_TARGET_zte_zx279133=y' \
             "CONFIG_TARGET_zte_zx279133_DEVICE_${DEVICE}=y" \
             'CONFIG_TARGET_ROOTFS_INITRAMFS_SEPARATE=y' \
-            'CONFIG_TARGET_ROOTFS_SQUASHFS=y' > .config
+            'CONFIG_TARGET_ROOTFS_SQUASHFS=y' \
+            'CONFIG_PACKAGE_luci-app-openclash=y' \
+            'CONFIG_PACKAGE_zerotier=y' > .config
           ./scripts/feeds update -a
           ./scripts/feeds install -a
           make defconfig
           grep -E "DEVICE_${DEVICE}=y|INITRAMFS" .config
+          echo "--- extras check ---"
+          grep -E "^CONFIG_PACKAGE_(luci-app-openclash|zerotier|luci-compat|bash|ruby|ruby-yaml|curl|unzip|kmod-nft-tproxy|kmod-tun|libminiupnpc|libnatpmp|libatomic)=" .config || true
+          for p in luci-app-openclash zerotier; do
+            grep -q "^CONFIG_PACKAGE_${p}=y" .config || { echo "MISSING: ${p} was dropped by defconfig"; exit 1; }
+          done
 
       - name: Download package tarballs
         run: make download -j8
@@ -95,7 +102,8 @@ jobs:
           body: |
             ZWRT `${{ matrix.device }}` automatic build (next @ ${{ github.sha }}).
             - RAM boot image: `*initramfs.itb`  (U-Boot `bootm ...#config-1`)
-            - Persistent image: `*squashfs-sysupgrade.bin` (flash from RAM system via `sysupgrade -n`)
+            - Persistent image: `*squashfs-sysupgrade.bin` (flash from RAM system via `sysupgrade`)
+            - Extras baked in: `luci-app-openclash` + `zerotier`
           files: |
             bin/targets/zte/zx279133/*initramfs.itb
             bin/targets/zte/zx279133/*squashfs-sysupgrade.bin
