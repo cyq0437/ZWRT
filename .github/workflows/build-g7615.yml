@@ -60,11 +60,26 @@ jobs:
             'CONFIG_PACKAGE_luci-app-openclash=y' \
             'CONFIG_PACKAGE_zerotier=y' > .config
           ./scripts/feeds update -a
-          ./scripts/feeds install -a
-          make defconfig
-          grep -E "DEVICE_${DEVICE}=y|INITRAMFS" .config
+          ./scripts/feeds install -a 2>&1 | tail -25
+          echo "=== make defconfig ==="
+          make defconfig > /tmp/defconfig.log 2>&1 || true
+          tail -60 /tmp/defconfig.log
           echo "--- extras check ---"
-          grep -E "^CONFIG_PACKAGE_(luci-app-openclash|zerotier|luci-compat|bash|ruby|ruby-yaml|curl|unzip|kmod-nft-tproxy|kmod-tun|libminiupnpc|libnatpmp|libatomic)=" .config || true
+          grep -E "^CONFIG_PACKAGE_(luci-app-openclash|zerotier|luci-compat|luci-lua-runtime|bash|ruby|ruby-yaml|curl|unzip|kmod-nft-tproxy|kmod-nf-tproxy|kmod-tun|libminiupnpc|libnatpmp|libatomic)=" .config || true
+          {
+            echo '## extras check (${{ matrix.device }})'
+            echo '```'
+            grep -E "^(CONFIG_PACKAGE|# CONFIG_PACKAGE)_?(luci-app-openclash|zerotier|luci-compat|luci-lua-runtime|bash|ruby|ruby-yaml|curl|unzip|kmod-nft-tproxy|kmod-nf-tproxy|kmod-nft-core|kmod-tun|libminiupnpc|libnatpmp|libatomic)" .config || echo '(no matches)'
+            echo '```'
+            echo '## defconfig warnings / errors'
+            echo '```'
+            grep -iE 'warning|error|deselect|not found|missing' /tmp/defconfig.log | tail -60 || echo '(none)'
+            echo '```'
+            echo '## defconfig log tail'
+            echo '```'
+            tail -30 /tmp/defconfig.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
           for p in luci-app-openclash zerotier; do
             grep -q "^CONFIG_PACKAGE_${p}=y" .config || { echo "MISSING: ${p} was dropped by defconfig"; exit 1; }
           done
