@@ -1,4 +1,5 @@
 name: build-zte-onu-images
+# Extras baked into images: luci-app-openclash + zerotier (edit .config list below to change)
 
 on:
   push:
