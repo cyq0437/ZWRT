@@ -1,4 +1,5 @@
 name: build-zte-onu-images-v2
+# retry after email verification
 
 on:
   push:
