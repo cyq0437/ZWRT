@@ -61,30 +61,28 @@ jobs:
           git clone --depth 1 https://github.com/cheneylaw/luci-app-zwrt-update.git package/luci-app-zwrt-update
           git clone --depth 1 https://github.com/cheneylaw/luci-theme-lusion.git package/luci-theme-lusion
           mkdir -p files/etc/uci-defaults
-          cat > files/etc/uci-defaults/99_lusion_default <<'EOF'
-#!/bin/sh
-uci set luci.themes.Lusion='/luci-static/lusion'
-uci set luci.main.mediaurlbase='/luci-static/lusion'
-uci commit luci
-rm -rf /tmp/luci-indexcache* /tmp/luci-modulecache 2>/dev/null
-exit 0
-EOF
+          printf '%s\n' \
+            '#!/bin/sh' \
+            "uci set luci.themes.Lusion='/luci-static/lusion'" \
+            "uci set luci.main.mediaurlbase='/luci-static/lusion'" \
+            'uci commit luci' \
+            'rm -rf /tmp/luci-indexcache* /tmp/luci-modulecache 2>/dev/null' \
+            'exit 0' > files/etc/uci-defaults/99_lusion_default
           chmod 755 files/etc/uci-defaults/99_lusion_default
-          cat > .config <<EOF
-CONFIG_HAVE_DOT_CONFIG=y
-CONFIG_TARGET_zte=y
-CONFIG_TARGET_zte_${SUBTARGET}=y
-CONFIG_TARGET_zte_${SUBTARGET}_DEVICE_${DEVICE}=y
-CONFIG_TARGET_ROOTFS_INITRAMFS_SEPARATE=y
-CONFIG_TARGET_ROOTFS_SQUASHFS=y
-# CONFIG_RUBY_ENABLE_YJIT is not set
-CONFIG_PACKAGE_luci-theme-lusion=y
-CONFIG_PACKAGE_luci-app-openclash=y
-CONFIG_PACKAGE_zerotier=y
-CONFIG_PACKAGE_luci-app-zerotier=y
-CONFIG_PACKAGE_luci-app-zwrt-update=y
-CONFIG_PACKAGE_curl=y
-EOF
+          printf '%s\n' \
+            'CONFIG_HAVE_DOT_CONFIG=y' \
+            'CONFIG_TARGET_zte=y' \
+            "CONFIG_TARGET_zte_${SUBTARGET}=y" \
+            "CONFIG_TARGET_zte_${SUBTARGET}_DEVICE_${DEVICE}=y" \
+            'CONFIG_TARGET_ROOTFS_INITRAMFS_SEPARATE=y' \
+            'CONFIG_TARGET_ROOTFS_SQUASHFS=y' \
+            '# CONFIG_RUBY_ENABLE_YJIT is not set' \
+            'CONFIG_PACKAGE_luci-theme-lusion=y' \
+            'CONFIG_PACKAGE_luci-app-openclash=y' \
+            'CONFIG_PACKAGE_zerotier=y' \
+            'CONFIG_PACKAGE_luci-app-zerotier=y' \
+            'CONFIG_PACKAGE_luci-app-zwrt-update=y' \
+            'CONFIG_PACKAGE_curl=y' > .config
           make defconfig > /tmp/defconfig.log 2>&1 || true
           grep -E 'RUBY_ENABLE_YJIT|PACKAGE_ruby|PACKAGE_rust|lusion|openclash|nft-tproxy|zerotier|zwrt-update' .config || true
           for p in luci-theme-lusion luci-app-openclash kmod-nft-tproxy zerotier luci-app-zerotier luci-app-zwrt-update curl; do
