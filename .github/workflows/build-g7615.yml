@@ -79,6 +79,7 @@ jobs:
             "CONFIG_TARGET_zte_${SUBTARGET}_DEVICE_${DEVICE}=y" \
             'CONFIG_TARGET_ROOTFS_INITRAMFS_SEPARATE=y' \
             'CONFIG_TARGET_ROOTFS_SQUASHFS=y' \
+            '# CONFIG_RUBY_ENABLE_YJIT is not set' \
             'CONFIG_PACKAGE_luci-theme-lusion=y' \
             'CONFIG_PACKAGE_luci-app-openclash=y' \
             'CONFIG_PACKAGE_zerotier=y' \
@@ -91,6 +92,10 @@ jobs:
           for p in luci-theme-lusion luci-app-openclash kmod-nft-tproxy zerotier luci-app-zerotier luci-app-zwrt-update curl; do
             grep -q "^CONFIG_PACKAGE_${p}=y" .config || { echo "MISSING: ${p} was dropped by defconfig"; exit 1; }
           done
+          if grep -q '^CONFIG_RUBY_ENABLE_YJIT=y' .config; then
+            echo "ERROR: RUBY_ENABLE_YJIT is enabled and would pull rust/host"; exit 1
+          fi
+          grep -q '^# CONFIG_RUBY_ENABLE_YJIT is not set$' .config || { echo "MISSING: RUBY_ENABLE_YJIT disable flag"; exit 1; }
 
       - name: Stamp build version
         id: stamp
