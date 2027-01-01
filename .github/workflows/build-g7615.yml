@@ -1,5 +1,6 @@
 name: build-zte-onu-images
 # Baked-in extras: Lusion theme (default), OpenClash, ZeroTier, luci-app-zwrt-update, curl
+# Matrix: G7615 V1 (zx279132) + G7615V2 / G7606V6 / F7615UV3b (zx279133)
 
 on:
   push:
@@ -14,13 +15,19 @@ permissions:
 
 jobs:
   build:
+    name: build (${{ matrix.device }})
     strategy:
       fail-fast: false
       matrix:
-        device:
-          - zte_g7615v2
-          - zte_g7606v6
-          - zte_f7615uv3b
+        include:
+          - device: zte_g7615
+            subtarget: zx279132
+          - device: zte_g7615v2
+            subtarget: zx279133
+          - device: zte_g7606v6
+            subtarget: zx279133
+          - device: zte_f7615uv3b
+            subtarget: zx279133
     runs-on: ubuntu-22.04
     timeout-minutes: 350
     steps:
@@ -50,6 +57,7 @@ jobs:
       - name: Configure ${{ matrix.device }}
         env:
           DEVICE: ${{ matrix.device }}
+          SUBTARGET: ${{ matrix.subtarget }}
         run: |
           ./scripts/feeds update -a > /tmp/feeds_update.log 2>&1
           ./scripts/feeds install -a > /tmp/feeds_install.log 2>&1
@@ -67,8 +75,8 @@ jobs:
           printf '%s\n' \
             'CONFIG_HAVE_DOT_CONFIG=y' \
             'CONFIG_TARGET_zte=y' \
-            'CONFIG_TARGET_zte_zx279133=y' \
-            "CONFIG_TARGET_zte_zx279133_DEVICE_${DEVICE}=y" \
+            "CONFIG_TARGET_zte_${SUBTARGET}=y" \
+            "CONFIG_TARGET_zte_${SUBTARGET}_DEVICE_${DEVICE}=y" \
             'CONFIG_TARGET_ROOTFS_INITRAMFS_SEPARATE=y' \
             'CONFIG_TARGET_ROOTFS_SQUASHFS=y' \
             'CONFIG_PACKAGE_luci-theme-lusion=y' \
@@ -79,8 +87,8 @@ jobs:
             'CONFIG_PACKAGE_curl=y' > .config
           make defconfig > /tmp/defconfig.log 2>&1 || true
           echo "=== extras in .config ==="
-          grep -E 'lusion|openclash|zerotier|zwrt-update|PACKAGE_curl=|PACKAGE_flock=' .config || true
-          for p in luci-theme-lusion luci-app-openclash zerotier luci-app-zerotier luci-app-zwrt-update curl; do
+          grep -E 'lusion|openclash|nft-tproxy|zerotier|zwrt-update|PACKAGE_curl=|PACKAGE_flock=' .config || true
+          for p in luci-theme-lusion luci-app-openclash kmod-nft-tproxy zerotier luci-app-zerotier luci-app-zwrt-update curl; do
             grep -q "^CONFIG_PACKAGE_${p}=y" .config || { echo "MISSING: ${p} was dropped by defconfig"; exit 1; }
           done
 
@@ -105,6 +113,7 @@ jobs:
         run: |
           {
             echo "matrix device: ${{ matrix.device }}"
+            echo "subtarget: ${{ matrix.subtarget }}"
             echo; echo '## feeds update tail'; echo '```'; tail -5 /tmp/feeds_update.log 2>/dev/null | tr '\r' '\n' | tail -8
             echo; echo '## feeds install tail'; echo '```'; tail -15 /tmp/feeds_install.log 2>/dev/null | tr '\r' '\n' | tail -20
             echo; echo '## defconfig log (last 40 lines, ansi stripped)'; echo '```'; sed -e 's/\x1b\[[0-9;]*[A-Za-z]//g' /tmp/defconfig.log 2>/dev/null | tail -40
@@ -168,7 +177,7 @@ jobs:
         if: always()
         run: |
           df -h / || true
-          ls -lh bin/targets/zte/zx279133/ || true
+          ls -lh bin/targets/zte/${{ matrix.subtarget }}/ || true
 
       - name: Upload build artifact
         if: always()
@@ -176,9 +185,9 @@ jobs:
         with:
           name: zwrt-${{ matrix.device }}
           path: |
-            bin/targets/zte/zx279133/*initramfs*
-            bin/targets/zte/zx279133/*sysupgrade*
-            bin/targets/zte/zx279133/sha256sums
+            bin/targets/zte/${{ matrix.subtarget }}/*initramfs*
+            bin/targets/zte/${{ matrix.subtarget }}/*sysupgrade*
+            bin/targets/zte/${{ matrix.subtarget }}/sha256sums
           if-no-files-found: warn
           retention-days: 30
 
@@ -188,9 +197,9 @@ jobs:
           set -euo pipefail
           mkdir -p release-assets
           shopt -s nullglob
-          files=(bin/targets/zte/zx279133/*initramfs.itb bin/targets/zte/zx279133/*squashfs-sysupgrade.bin)
+          files=(bin/targets/zte/${{ matrix.subtarget }}/*initramfs*.itb bin/targets/zte/${{ matrix.subtarget }}/*sysupgrade*.bin)
           if [ ${#files[@]} -eq 0 ]; then
-            echo "no release images found"
+            echo "no release images found in bin/targets/zte/${{ matrix.subtarget }}"
             exit 1
           fi
           cp -v "${files[@]}" release-assets/
@@ -206,6 +215,7 @@ jobs:
           body: |
             ZWRT `${{ matrix.device }}` automatic build (next @ ${{ github.sha }}).
             - 固件版本：`${{ steps.stamp.outputs.version }}`
+            - Target：`zte/${{ matrix.subtarget }}`
             - RAM boot image: `*initramfs.itb`  (U-Boot `bootm ...#config-1`)
             - Persistent image: `*squashfs-sysupgrade.bin` (flash from RAM system via `sysupgrade`)
             - Extras baked in: Lusion theme (default) + OpenClash + ZeroTier + `luci-app-zwrt-update` + `curl`
