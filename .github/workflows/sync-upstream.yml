@@ -1,0 +1,51 @@
+name: Sync upstream master
+
+on:
+  schedule:
+    - cron: '37 * * * *'
+  workflow_dispatch:
+  push:
+    branches: [next]
+    paths:
+      - '.github/workflows/sync-upstream.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        branch: [master, next]
+    steps:
+      - name: Checkout ${{ matrix.branch }}
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.branch }}
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Mirror upstream master into ${{ matrix.branch }}
+        env:
+          BRANCH: ${{ matrix.branch }}
+        run: |
+          set -e
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add upstream https://github.com/fxfall/ZWRT.git
+          git fetch --no-tags upstream master
+          git reset --hard upstream/master
+          rm -rf .github/workflows
+          git checkout "origin/$BRANCH" -- .github/workflows
+          git add -A
+          if git diff --cached --quiet "origin/$BRANCH"; then
+            echo "$BRANCH already in sync"
+            exit 0
+          fi
+          git commit -m "ci: sync upstream master into $BRANCH (keep fork workflows)"
+          git push --force origin "HEAD:$BRANCH"

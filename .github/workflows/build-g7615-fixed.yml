@@ -1,0 +1,164 @@
+name: build-zte-onu-images-v2
+# retry after email verification
+
+on:
+  push:
+    branches:
+      - next
+    paths:
+      - '.github/workflows/build-g7615-fixed.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: build (${{ matrix.device }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - device: zte_g7615
+            subtarget: zx279132
+          - device: zte_g7615v2
+            subtarget: zx279133
+          - device: zte_g7606v6
+            subtarget: zx279133
+          - device: zte_f7615uv3b
+            subtarget: zx279133
+    runs-on: ubuntu-22.04
+    timeout-minutes: 350
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost "$AGENT_TOOLSDIRECTORY"
+          sudo apt-get clean
+          df -h /
+
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Install host dependencies
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential \
+            bzip2 ccache clang cmake cpio curl device-tree-compiler ecj fastjar flex gawk gettext gcc-multilib \
+            g++-multilib git gnutls-dev gperf haveged help2man intltool lib32gcc-s1 libc6-dev-i386 libelf-dev \
+            libglib2.0-dev libgmp3-dev libltdl-dev libmpc-dev libmpfr-dev libncurses-dev libpython3-dev \
+            libreadline-dev libssl-dev libtool libyaml-dev libz-dev lld llvm lrzsz mkisofs msmtp nano \
+            ninja-build p7zip p7zip-full patch pkgconf python3 python3-pip python3-ply python3-docutils \
+            python3-pyelftools qemu-utils re2c rsync scons squashfs-tools subversion swig texinfo uglifyjs \
+            upx-ucl unzip vim wget xmlto xxd zlib1g-dev zstd
+
+      - name: Configure ${{ matrix.device }}
+        env:
+          DEVICE: ${{ matrix.device }}
+          SUBTARGET: ${{ matrix.subtarget }}
+        run: |
+          ./scripts/feeds update -a > /tmp/feeds_update.log 2>&1
+          ./scripts/feeds install -a > /tmp/feeds_install.log 2>&1
+          git clone --depth 1 https://github.com/cheneylaw/luci-app-zwrt-update.git package/luci-app-zwrt-update
+          git clone --depth 1 https://github.com/cheneylaw/luci-theme-lusion.git package/luci-theme-lusion
+          mkdir -p files/etc/uci-defaults
+          printf '%s\n' \
+            '#!/bin/sh' \
+            "uci set luci.themes.Lusion='/luci-static/lusion'" \
+            "uci set luci.main.mediaurlbase='/luci-static/lusion'" \
+            'uci commit luci' \
+            'rm -rf /tmp/luci-indexcache* /tmp/luci-modulecache 2>/dev/null' \
+            'exit 0' > files/etc/uci-defaults/99_lusion_default
+          chmod 755 files/etc/uci-defaults/99_lusion_default
+          printf '%s\n' \
+            'CONFIG_HAVE_DOT_CONFIG=y' \
+            'CONFIG_TARGET_zte=y' \
+            "CONFIG_TARGET_zte_${SUBTARGET}=y" \
+            "CONFIG_TARGET_zte_${SUBTARGET}_DEVICE_${DEVICE}=y" \
+            'CONFIG_TARGET_ROOTFS_INITRAMFS_SEPARATE=y' \
+            'CONFIG_TARGET_ROOTFS_SQUASHFS=y' \
+            '# CONFIG_RUBY_ENABLE_YJIT is not set' \
+            'CONFIG_PACKAGE_luci-theme-lusion=y' \
+            'CONFIG_PACKAGE_luci-app-openclash=y' \
+            'CONFIG_PACKAGE_zerotier=y' \
+            'CONFIG_PACKAGE_luci-app-zerotier=y' \
+            'CONFIG_PACKAGE_luci-app-zwrt-update=y' \
+            'CONFIG_PACKAGE_curl=y' > .config
+          make defconfig > /tmp/defconfig.log 2>&1 || true
+          grep -E 'RUBY_ENABLE_YJIT|PACKAGE_ruby|PACKAGE_rust|lusion|openclash|nft-tproxy|zerotier|zwrt-update' .config || true
+          for p in luci-theme-lusion luci-app-openclash kmod-nft-tproxy zerotier luci-app-zerotier luci-app-zwrt-update curl; do
+            grep -q "^CONFIG_PACKAGE_${p}=y" .config || { echo "MISSING: ${p}"; exit 1; }
+          done
+          if grep -q '^CONFIG_RUBY_ENABLE_YJIT=y' .config; then
+            echo 'ERROR: RUBY_ENABLE_YJIT enabled, rust/host would be pulled'; exit 1
+          fi
+          grep -q '^# CONFIG_RUBY_ENABLE_YJIT is not set' .config || { echo 'ERROR: YJIT disable flag missing'; exit 1; }
+
+      - name: Stamp version
+        id: stamp
+        run: |
+          set -euo pipefail
+          STAMP=$(date -u +%y%m%d-%H%M)
+          BASE=$(sed -n 's/^CONFIG_VERSION_NUMBER="\(.*\)"$/\1/p' .config | head -n1)
+          [ -n "$BASE" ] || BASE=25.12-SNAPSHOT
+          VERSION="${BASE}-${STAMP}"
+          sed -i '/^CONFIG_VERSION_NUMBER=/d; /^CONFIG_VERSION_FILENAMES=/d' .config
+          printf 'CONFIG_VERSION_NUMBER="%s"\nCONFIG_VERSION_FILENAMES=y\n' "$VERSION" >> .config
+          echo "stamp=${STAMP}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Download tarballs
+        run: make download -j8
+
+      - name: Build firmware
+        run: |
+          set -o pipefail
+          (make -j"$(nproc)" || make -j1 V=s) 2>&1 | tee /tmp/build.log
+
+      - name: Publish failure log
+        if: failure()
+        run: |
+          {
+            echo "device: ${{ matrix.device }}"
+            echo '```'
+            tail -160 /tmp/build.log 2>/dev/null | sed -e 's/\x1b\[[0-9;]*[A-Za-z]//g' || true
+            echo '```'
+          } > /tmp/build-fail.md
+          wc -c /tmp/build-fail.md
+
+      - name: Upload failure log
+        if: failure()
+        uses: softprops/action-gh-release@v2
+        continue-on-error: true
+        with:
+          tag_name: fail-${{ matrix.device }}-${{ github.run_number }}
+          name: FAIL ${{ matrix.device }} run ${{ github.run_number }}
+          body_path: /tmp/build-fail.md
+          prerelease: true
+          files: /tmp/build-fail.md
+
+      - name: Prepare release assets
+        if: success()
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          shopt -s nullglob
+          files=(bin/targets/zte/${{ matrix.subtarget }}/*initramfs*.itb bin/targets/zte/${{ matrix.subtarget }}/*sysupgrade*.bin)
+          [ ${#files[@]} -gt 0 ] || { echo 'no images found'; exit 1; }
+          cp -v "${files[@]}" release-assets/
+          ( cd release-assets && find . -maxdepth 1 -type f \( -name '*.itb' -o -name '*.bin' \) -printf '%f\n' | LC_ALL=C sort | xargs -r sha256sum > sha256sums.txt )
+          ls -lh release-assets
+
+      - name: Publish firmware release
+        if: success()
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ matrix.device }}-${{ steps.stamp.outputs.stamp }}
+          name: ZWRT ${{ matrix.device }} ${{ steps.stamp.outputs.stamp }}
+          body: |
+            ZWRT `${{ matrix.device }}` build (next @ ${{ github.sha }}).
+            - Version: `${{ steps.stamp.outputs.version }}`
+            - Target: `zte/${{ matrix.subtarget }}`
+            - Extras: Lusion default theme + OpenClash + ZeroTier + luci-app-zwrt-update + curl
+          files: release-assets/*
+          fail_on_unmatched_files: true
